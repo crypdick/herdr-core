@@ -154,6 +154,27 @@ fn send_refuses_a_blocked_program_and_checks_status_atomically() {
 }
 
 #[test]
+fn send_if_done_only_types_when_the_program_is_done() {
+    let s = session();
+    let agent =
+        run(&s, "stty -echo; r state=done; while read -r l; do echo got:$l; r state=working; r state=done; done");
+    wait_until("done", || status(&s, &agent) == "done");
+    let sent = s.json(&["send", "--if", "done", "--wait", &agent, "review"]);
+    assert_eq!(sent["started"], true);
+    assert_eq!(sent["wait"]["status"], "done");
+    assert_eq!(sent["wait"]["turn"], 1);
+    shows(&s, &agent, "got:review");
+
+    for (state, expected) in [("idle", "status_mismatch"), ("working", "status_mismatch"), ("blocked", "blocked")] {
+        let agent = run(&s, &format!("stty -echo; r state={state}; while read -r l; do echo got:$l; done"));
+        wait_until(state, || status(&s, &agent) == state);
+        let (_, err) = s.err(&["send", "--if", "done", &agent, "unwanted"]);
+        assert_eq!(err["error"]["kind"], expected);
+        assert!(!text(&s, &agent).contains("got:unwanted"));
+    }
+}
+
+#[test]
 fn agents_wait_for_a_person_to_pause() {
     let s = session();
     let t = s.json(&["run", "--bg", "sh", "-c", BYTES])["address"].as_str().unwrap().to_string();
